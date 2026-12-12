@@ -20,13 +20,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev cpio kmod
 
-      - name: 3. 下载 AOSP clang r563880（和出厂内核同一个编译器版本）
+      - name: 3. 下载 AOSP clang r563880c（和出厂内核同一个编译器版本）
         run: |
-          git clone --depth=1 -b mirror-goog-llvm-r563880-release \
+          # 这个仓库里有很多个 clang 版本，只取需要的那个目录
+          git clone --depth=1 --filter=blob:none --sparse \
+            -b android16-qpr2-release \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
             "$RUNNER_TEMP/clang"
-          echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/clang/bin/clang" --version
+          cd "$RUNNER_TEMP/clang"
+          git sparse-checkout set clang-r563880c
+          export PATH="$RUNNER_TEMP/clang/clang-r563880c/bin:$PATH"
+          echo "$RUNNER_TEMP/clang/clang-r563880c/bin" >> "$GITHUB_PATH"
+          clang --version
+          ld.lld --version
 
       - name: 4. 合并 defconfig（顺序不能变）
         run: |
@@ -46,11 +52,11 @@ jobs:
         run: |
           for opt in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_SYSVIPC CONFIG_USER_NS \
                      CONFIG_CGROUP_PIDS CONFIG_CFS_BANDWIDTH CONFIG_DEVTMPFS CONFIG_MACVLAN \
-                     CONFIG_MACVLAN CONFIG_KSU CONFIG_MODULES ; do
+                     CONFIG_KSU CONFIG_MODULES ; do
               printf '%-28s ' "$opt"
               grep -E "^$opt=" out/.config || echo "!! 缺失"
           done
-          echo "----- 是否是模块 -----"
+          echo "----- 模块数量 -----"
           grep -c '=m$' out/.config || true
 
       - name: 6. 编译 Image
@@ -69,4 +75,3 @@ jobs:
           path: |
             out/arch/arm64/boot/Image
             out/.config
-            
