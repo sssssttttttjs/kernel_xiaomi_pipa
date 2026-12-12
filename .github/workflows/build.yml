@@ -1,0 +1,72 @@
+name: build-pipa-kernel
+
+# 手动触发：Actions 页面点 Run workflow
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: 1. 检出内核源码（就是你 fork 的这个仓库）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 2. 安装宿主依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev cpio kmod
+
+      - name: 3. 下载 AOSP clang r563880（和出厂内核同一个编译器版本）
+        run: |
+          git clone --depth=1 -b mirror-goog-llvm-r563880-release \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            "$RUNNER_TEMP/clang"
+          echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/clang/bin/clang" --version
+
+      - name: 4. 合并 defconfig（顺序不能变）
+        run: |
+          mkdir -p out
+          for cfg in \
+            vendor/kona-perf_defconfig \
+            vendor/debugfs.config \
+            vendor/xiaomi/sm8250-common.config \
+            vendor/xiaomi/pipa.config \
+            vendor/xiaomi/droidspaces.config ; do
+              echo "===== merging $cfg ====="
+              make O=out ARCH=arm64 "$cfg"
+          done
+          make O=out ARCH=arm64 olddefconfig
+
+      - name: 5. 打印关键选项（确认改动生效）
+        run: |
+          for opt in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_SYSVIPC CONFIG_USER_NS \
+                     CONFIG_CGROUP_PIDS CONFIG_CFS_BANDWIDTH CONFIG_DEVTMPFS CONFIG_MACVLAN \
+                     CONFIG_MACVLAN CONFIG_KSU CONFIG_MODULES ; do
+              printf '%-28s ' "$opt"
+              grep -E "^$opt=" out/.config || echo "!! 缺失"
+          done
+          echo "----- 是否是模块 -----"
+          grep -c '=m$' out/.config || true
+
+      - name: 6. 编译 Image
+        run: |
+          make O=out ARCH=arm64 -j"$(nproc)" \
+            CC=clang LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            Image
+          ls -l out/arch/arm64/boot/Image
+          file out/arch/arm64/boot/Image
+
+      - name: 7. 上传成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipa-Image
+          path: |
+            out/arch/arm64/boot/Image
+            out/.config
+            
